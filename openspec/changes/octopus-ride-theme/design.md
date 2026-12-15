@@ -101,8 +101,11 @@ The loader binds the rig by **name**, not by its position in the hierarchy:
 | `CoralReef` | 1 | (0, 0, 0), static | never |
 
 The hierarchy must be `MillPivot` → … → `HubPivot_k` → … → `GondolaPivot_k_j`.
-Intermediate hinge empties are allowed. Each pivot's local Y must be world-up in the
-rest pose. Blender is Z-up and glTF is Y-up, so the export uses the default "+Y Up"
+Intermediate hinge empties are allowed. They carry the arms' 90° yaw offsets.
+**Every pivot has an identity rest rotation.** The render loop writes each pivot's
+`rotation.y` absolutely, so any rest rotation would be lost or would wobble, and
+`bindRig` rejects a pivot with a non-identity rest quaternion. Each pivot's local Y must
+be world-up in the rest pose. Blender is Z-up and glTF is Y-up, so the export uses the default "+Y Up"
 conversion and the contract is checked on the GLB, not in Blender.
 
 A pure function `bindRig(root: Object3D): RideRig | null` resolves the nodes. It

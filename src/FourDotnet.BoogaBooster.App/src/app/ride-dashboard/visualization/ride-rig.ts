@@ -24,8 +24,15 @@ export interface RideRig {
   readonly gondolas: readonly GondolaNode[];
 }
 
-const COUNT = 4;
+/** Number of mill arms, hubs per mill, and gondolas per hub. */
+export const RIG_COUNT = 4;
 const GONDOLA_PHASE_STEP = 0.7;
+const REST_EPSILON = 1e-4;
+
+/** Phase offset of gondola `j` on hub `k`; index into the rig as `k * RIG_COUNT + j`. */
+export function gondolaPhase(k: number, j: number): number {
+  return (k * RIG_COUNT + j) * GONDOLA_PHASE_STEP;
+}
 
 /** True when `node` is a strict descendant of `ancestor`. */
 function isDescendant(node: THREE.Object3D, ancestor: THREE.Object3D): boolean {
@@ -37,43 +44,87 @@ function isDescendant(node: THREE.Object3D, ancestor: THREE.Object3D): boolean {
   return false;
 }
 
+/** The render loop sets pivot yaw absolutely, so a pivot must rest at identity rotation. */
+function hasRestRotation(node: THREE.Object3D): boolean {
+  const q = node.quaternion;
+  return (
+    Math.abs(q.x) > REST_EPSILON ||
+    Math.abs(q.y) > REST_EPSILON ||
+    Math.abs(q.z) > REST_EPSILON ||
+    Math.abs(Math.abs(q.w) - 1) > REST_EPSILON
+  );
+}
+
+/** Why a model cannot be bound, or `null` when it can. */
+function findBindProblem(root: THREE.Object3D): string | null {
+  const millPivot = root.getObjectByName('MillPivot');
+  if (!millPivot) {
+    return 'MillPivot is missing';
+  }
+  const hat = root.getObjectByName('ChristmasHat');
+  if (!hat || !isDescendant(hat, millPivot)) {
+    return 'ChristmasHat is missing or not under MillPivot';
+  }
+  if (!root.getObjectByName('CoralReef')) {
+    return 'CoralReef is missing';
+  }
+  const pivots: [string, THREE.Object3D][] = [['MillPivot', millPivot]];
+  for (let k = 0; k < RIG_COUNT; k++) {
+    const hub = root.getObjectByName(`HubPivot_${k}`);
+    if (!hub || !isDescendant(hub, millPivot)) {
+      return `HubPivot_${k} is missing or not under MillPivot`;
+    }
+    pivots.push([hub.name, hub]);
+    for (let j = 0; j < RIG_COUNT; j++) {
+      const name = `GondolaPivot_${k}_${j}`;
+      const gondola = root.getObjectByName(name);
+      if (!gondola || !isDescendant(gondola, hub)) {
+        return `${name} is missing or not under HubPivot_${k}`;
+      }
+      pivots.push([name, gondola]);
+    }
+  }
+  const rotated = pivots.find(([, node]) => hasRestRotation(node));
+  return rotated
+    ? `${rotated[0]} has a non-identity rest rotation (put yaw on a parent hinge)`
+    : null;
+}
+
+/** Why `bindRig` would reject `root`, or `null` when it binds. */
+export function explainBindFailure(root: THREE.Object3D): string | null {
+  return findBindProblem(root);
+}
+
 /**
  * Binds the ride rig from a loaded model by node name (the GLB contract):
  * `MillPivot`, `HubPivot_k` and `GondolaPivot_k_j` (k, j in 0..3), nested
- * `MillPivot` → `HubPivot_k` → `GondolaPivot_k_j`, plus the `ChristmasHat` and
- * `CoralReef` decorations. Returns `null` when anything is missing or misnested.
+ * `MillPivot` → `HubPivot_k` → `GondolaPivot_k_j`, `ChristmasHat` under the mill,
+ * plus `CoralReef`. Pivots must have an identity rest rotation. Returns `null`
+ * when anything is missing, misnested or rotated.
  */
 export function bindRig(root: THREE.Object3D): RideRig | null {
-  const find = (name: string) => root.getObjectByName(name);
-
-  const millPivot = find('MillPivot');
-  if (!millPivot || !find('ChristmasHat') || !find('CoralReef')) {
+  if (findBindProblem(root)) {
     return null;
   }
-
+  const millPivot = root.getObjectByName('MillPivot')!;
   const hubPivots: THREE.Object3D[] = [];
   const gondolas: GondolaNode[] = [];
-  for (let k = 0; k < COUNT; k++) {
-    const hub = find(`HubPivot_${k}`);
-    if (!hub || !isDescendant(hub, millPivot)) {
-      return null;
-    }
-    hubPivots.push(hub);
-    for (let j = 0; j < COUNT; j++) {
-      const gondola = find(`GondolaPivot_${k}_${j}`);
-      if (!gondola || !isDescendant(gondola, hub)) {
-        return null;
-      }
-      gondolas.push({ obj: gondola, phase: (k * COUNT + j) * GONDOLA_PHASE_STEP, prevFree: 0 });
+  for (let k = 0; k < RIG_COUNT; k++) {
+    hubPivots.push(root.getObjectByName(`HubPivot_${k}`)!);
+    for (let j = 0; j < RIG_COUNT; j++) {
+      const obj = root.getObjectByName(`GondolaPivot_${k}_${j}`)!;
+      gondolas.push({ obj, phase: gondolaPhase(k, j), prevFree: 0 });
     }
   }
-
   return { root, millPivot, millRestY: millPivot.position.y, hubPivots, gondolas };
 }
 
 /** Disposes geometries, materials and every texture held by a material. */
 export function disposeObject(object: THREE.Object3D): void {
   object.traverse((node) => {
+    if (node instanceof THREE.Light && 'dispose' in node && typeof node.dispose === 'function') {
+      node.dispose();
+    }
     const mesh = node as Partial<THREE.Mesh>;
     mesh.geometry?.dispose();
     const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
@@ -83,6 +134,10 @@ export function disposeObject(object: THREE.Object3D): void {
       }
       for (const value of Object.values(material)) {
         if (value instanceof THREE.Texture) {
+          const data: unknown = value.source?.data;
+          if (typeof ImageBitmap !== 'undefined' && data instanceof ImageBitmap) {
+            data.close();
+          }
           value.dispose();
         }
       }
@@ -114,8 +169,30 @@ export async function loadRig(
   }
   const rig = bindRig(scene);
   if (!rig) {
-    console.warn('Ride model does not match the node-name contract; keeping the primitive rig.');
+    console.warn(`Ride model rejected (${explainBindFailure(scene)}); keeping the primitive rig.`);
     disposeObject(scene);
   }
   return rig;
+}
+
+/**
+ * Replaces the rig `from` in `scene` with `to`: enables shadows on `to`'s meshes,
+ * carries over each gondola's angle and trajectory sample (by index) so nothing
+ * jumps, removes and disposes `from.root`, and adds `to.root`.
+ */
+export function swapRig(scene: THREE.Scene, from: RideRig, to: RideRig): RideRig {
+  to.root.traverse((node) => {
+    if (node instanceof THREE.Mesh) {
+      node.castShadow = true;
+      node.receiveShadow = true;
+    }
+  });
+  to.gondolas.forEach((gondola, i) => {
+    gondola.obj.rotation.y = from.gondolas[i].obj.rotation.y;
+    gondola.prevFree = from.gondolas[i].prevFree;
+  });
+  scene.remove(from.root);
+  disposeObject(from.root);
+  scene.add(to.root);
+  return to;
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-import { GondolaNode, RideRig } from './ride-rig';
+import { GondolaNode, RIG_COUNT, RideRig, gondolaPhase } from './ride-rig';
 
 /** Ride geometry (metres) — mirrors the reference model's parameter set. */
 const P = {
@@ -86,7 +86,7 @@ export function buildPrimitiveRig(): RideRig {
   const hubPivots: THREE.Group[] = [];
   const gondolas: GondolaNode[] = [];
 
-  for (let k = 0; k < 4; k++) {
+  for (let k = 0; k < RIG_COUNT; k++) {
     const armHinge = new THREE.Group();
     armHinge.rotation.y = (k * Math.PI) / 2;
     millPivot.add(armHinge);
@@ -105,7 +105,7 @@ export function buildPrimitiveRig(): RideRig {
     hubCap.position.y = P.hubH / 2 + 0.08;
     hubPivot.add(hubCap);
 
-    for (let j = 0; j < 4; j++) {
+    for (let j = 0; j < RIG_COUNT; j++) {
       const hubArmHinge = new THREE.Group();
       hubArmHinge.rotation.y = (j * Math.PI) / 2;
       hubPivot.add(hubArmHinge);
@@ -122,7 +122,7 @@ export function buildPrimitiveRig(): RideRig {
       pod.position.y = -P.gondolaDrop;
       gondolaPivot.add(pod);
 
-      gondolas.push({ obj: gondolaPivot, phase: (k * 4 + j) * 0.7, prevFree: 0 });
+      gondolas.push({ obj: gondolaPivot, phase: gondolaPhase(k, j), prevFree: 0 });
     }
   }
 

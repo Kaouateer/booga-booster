@@ -14,7 +14,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 import { MotorDirection } from '../models/ride.models';
 import { buildPrimitiveRig } from './ride-primitive-rig';
-import { RideRig, disposeObject, loadRig } from './ride-rig';
+import { RideRig, disposeObject, loadRig, swapRig } from './ride-rig';
 
 /** Location of the octopus model, relative to the app's base href. */
 const RIDE_MODEL_URL = '3dmodels/octopus-ride.glb';
@@ -208,21 +208,11 @@ export class RideVisualization {
       if (!loaded) {
         return;
       }
-      loaded.root.traverse((node) => {
-        if (node instanceof THREE.Mesh) {
-          node.castShadow = true;
-          node.receiveShadow = true;
-        }
-      });
-      // Carry each pod's current angle and trajectory sample over so nothing jumps.
-      loaded.gondolas.forEach((gondola, i) => {
-        gondola.obj.rotation.y = rig.gondolas[i].obj.rotation.y;
-        gondola.prevFree = rig.gondolas[i].prevFree;
-      });
-      scene.remove(rig.root);
-      disposeObject(rig.root);
-      scene.add(loaded.root);
-      rig = loaded;
+      if (destroyed) {
+        disposeObject(loaded.root);
+        return;
+      }
+      rig = swapRig(scene, rig, loaded);
     });
 
     // Resizing is deferred to the next animation frame and skipped when the size
