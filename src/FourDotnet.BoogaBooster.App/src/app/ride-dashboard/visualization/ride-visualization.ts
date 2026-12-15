@@ -10,33 +10,14 @@ import {
 } from '@angular/core';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
 import { MotorDirection } from '../models/ride.models';
+import { buildPrimitiveRig } from './ride-primitive-rig';
+import { RideRig, disposeObject, loadRig } from './ride-rig';
 
-/** Ride geometry (metres) — mirrors the reference model's parameter set. */
-const P = {
-  towerRadius: 0.6,
-  towerHeight: 6.0,
-  baseSize: 3.4,
-  baseHeight: 0.35,
-  mainMotorR: 1.05,
-  mainMotorH: 1.3,
-  mainArmLen: 6.0,
-  mainArmW: 0.42,
-  mainArmH: 0.42,
-  hubR: 0.62,
-  hubH: 1.0,
-  hubArmLen: 2.0,
-  hubArmW: 0.26,
-  hubArmH: 0.26,
-  gondolaLen: 2.0,
-  gondolaW: 0.85,
-  gondolaH: 1.15,
-  gondolaDrop: 0.55,
-};
-
-/** Height of the arm plane above the ground. */
-const ARM_HEIGHT = P.towerHeight;
+/** Location of the octopus model, relative to the app's base href. */
+const RIDE_MODEL_URL = '3dmodels/octopus-ride.glb';
 
 /** Largest simulation step applied per frame, in seconds (guards tab-switch jumps). */
 const MAX_STEP_S = 0.05;
@@ -79,18 +60,6 @@ export function angularVelocity(rpm: number): number {
  */
 export function podFreeAngle(comboA: number, phase: number): number {
   return -comboA + Math.sin(comboA + phase);
-}
-
-interface GondolaNode {
-  readonly obj: THREE.Object3D;
-  readonly phase: number;
-  /**
-   * The pod's free-trajectory angle sampled on the previous frame. Drives the
-   * per-frame delta applied while the brake is released, and is refreshed every
-   * frame (braked or not) so releasing the brake resumes from the held position
-   * without a jump.
-   */
-  prevFree: number;
 }
 
 /**
@@ -172,7 +141,7 @@ export class RideVisualization {
     renderer.domElement.style.height = '100%';
 
     const scene = new THREE.Scene();
-    scene.fog = new THREE.Fog(0x0f1420, 40, 95);
+    scene.fog = new THREE.Fog(0x0b3a46, 40, 95);
 
     const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 1000);
     camera.position.set(18, 13, 18);
@@ -183,8 +152,9 @@ export class RideVisualization {
 
     this.addLighting(scene);
     this.addGround(scene);
-    this.addStaticStructure(scene);
-    const { mainPivot, hubPivots, gondolas } = this.addRig(scene);
+    let rig: RideRig = buildPrimitiveRig();
+    scene.add(rig.root);
+    let destroyed = false;
 
     const reducedMotion =
       typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -208,11 +178,11 @@ export class RideVisualization {
       }
 
       const braked = this.gondolaBrakeEngaged();
-      mainPivot.rotation.y = mainA;
-      for (const hub of hubPivots) {
+      rig.millPivot.rotation.y = mainA;
+      for (const hub of rig.hubPivots) {
         hub.rotation.y = hubA;
       }
-      for (const gondola of gondolas) {
+      for (const gondola of rig.gondolas) {
         // The pods' free trajectory keeps advancing with the combined rotation.
         // Apply only its change since the previous frame, and only while the
         // brake is released — so an engaged brake holds each pod exactly where
@@ -227,6 +197,32 @@ export class RideVisualization {
 
       controls.update();
       renderer.render(scene, camera);
+    });
+
+    // Upgrade to the GLB model once it loads; until then (or if it fails) the
+    // primitive rig keeps running.
+    void loadRig(
+      () => new GLTFLoader().loadAsync(RIDE_MODEL_URL),
+      () => destroyed,
+    ).then((loaded) => {
+      if (!loaded) {
+        return;
+      }
+      loaded.root.traverse((node) => {
+        if (node instanceof THREE.Mesh) {
+          node.castShadow = true;
+          node.receiveShadow = true;
+        }
+      });
+      // Carry each pod's current angle and trajectory sample over so nothing jumps.
+      loaded.gondolas.forEach((gondola, i) => {
+        gondola.obj.rotation.y = rig.gondolas[i].obj.rotation.y;
+        gondola.prevFree = rig.gondolas[i].prevFree;
+      });
+      scene.remove(rig.root);
+      disposeObject(rig.root);
+      scene.add(loaded.root);
+      rig = loaded;
     });
 
     // Resizing is deferred to the next animation frame and skipped when the size
@@ -258,13 +254,14 @@ export class RideVisualization {
     resize.observe(host);
 
     this.destroyRef.onDestroy(() => {
+      destroyed = true;
       if (resizeHandle !== 0) {
         cancelAnimationFrame(resizeHandle);
       }
       resize.disconnect();
       renderer.setAnimationLoop(null);
       controls.dispose();
-      this.disposeScene(scene);
+      disposeObject(scene);
       renderer.dispose();
       renderer.domElement.remove();
       this.renderer = undefined;
@@ -291,125 +288,10 @@ export class RideVisualization {
   private addGround(scene: THREE.Scene): void {
     const ground = new THREE.Mesh(
       new THREE.CircleGeometry(50, 72),
-      new THREE.MeshStandardMaterial({ color: 0x232c3d, roughness: 1 }),
+      new THREE.MeshStandardMaterial({ color: 0xd9c9a3, roughness: 1 }),
     );
     ground.rotation.x = -Math.PI / 2;
     ground.receiveShadow = true;
     scene.add(ground);
-  }
-
-  private addStaticStructure(scene: THREE.Scene): void {
-    const mats = this.materials();
-    const base = this.box(P.baseSize, P.baseHeight, P.baseSize, mats.base);
-    base.position.y = P.baseHeight / 2;
-    scene.add(base);
-
-    const tower = this.cyl(P.towerRadius, P.towerHeight, mats.tower);
-    tower.position.y = P.towerHeight / 2;
-    scene.add(tower);
-
-    const motor = this.cyl(P.mainMotorR, P.mainMotorH, mats.motor);
-    motor.position.y = ARM_HEIGHT;
-    scene.add(motor);
-  }
-
-  private addRig(scene: THREE.Scene): {
-    mainPivot: THREE.Group;
-    hubPivots: THREE.Group[];
-    gondolas: GondolaNode[];
-  } {
-    const mats = this.materials();
-    const mainPivot = new THREE.Group();
-    mainPivot.position.y = ARM_HEIGHT;
-    scene.add(mainPivot);
-
-    const cap = this.cyl(P.mainMotorR * 0.6, 0.35, mats.tower);
-    cap.position.y = P.mainMotorH / 2 + 0.1;
-    mainPivot.add(cap);
-
-    const hubPivots: THREE.Group[] = [];
-    const gondolas: GondolaNode[] = [];
-
-    for (let k = 0; k < 4; k++) {
-      const armHinge = new THREE.Group();
-      armHinge.rotation.y = (k * Math.PI) / 2;
-      mainPivot.add(armHinge);
-
-      const arm = this.box(P.mainArmLen, P.mainArmH, P.mainArmW, mats.arm);
-      arm.position.x = P.mainArmLen / 2;
-      armHinge.add(arm);
-
-      const hubPivot = new THREE.Group();
-      hubPivot.position.x = P.mainArmLen;
-      armHinge.add(hubPivot);
-      hubPivots.push(hubPivot);
-
-      hubPivot.add(this.cyl(P.hubR, P.hubH, mats.hub));
-      const hubCap = this.cyl(P.hubR * 0.6, 0.3, mats.tower);
-      hubCap.position.y = P.hubH / 2 + 0.08;
-      hubPivot.add(hubCap);
-
-      for (let j = 0; j < 4; j++) {
-        const hubArmHinge = new THREE.Group();
-        hubArmHinge.rotation.y = (j * Math.PI) / 2;
-        hubPivot.add(hubArmHinge);
-
-        const hubArm = this.box(P.hubArmLen, P.hubArmH, P.hubArmW, mats.hubArm);
-        hubArm.position.x = P.hubArmLen / 2;
-        hubArmHinge.add(hubArm);
-
-        const gondolaPivot = new THREE.Group();
-        gondolaPivot.position.x = P.hubArmLen;
-        hubArmHinge.add(gondolaPivot);
-
-        const pod = this.box(P.gondolaLen, P.gondolaH, P.gondolaW, mats.gondola);
-        pod.position.y = -P.gondolaDrop;
-        gondolaPivot.add(pod);
-
-        gondolas.push({ obj: gondolaPivot, phase: (k * 4 + j) * 0.7, prevFree: 0 });
-      }
-    }
-
-    return { mainPivot, hubPivots, gondolas };
-  }
-
-  private materials() {
-    const make = (color: number) =>
-      new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.12 });
-    return {
-      base: make(0x47474d),
-      tower: make(0x8d9096),
-      motor: make(0xcc2e2e),
-      arm: make(0xe6b826),
-      hub: make(0x347ad9),
-      hubArm: make(0xf2d959),
-      gondola: make(0x27b374),
-    };
-  }
-
-  private box(l: number, h: number, w: number, mat: THREE.Material): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.BoxGeometry(l, h, w), mat);
-    mesh.castShadow = true;
-    mesh.receiveShadow = true;
-    return mesh;
-  }
-
-  private cyl(r: number, h: number, mat: THREE.Material, segments = 32): THREE.Mesh {
-    const mesh = new THREE.Mesh(new THREE.CylinderGeometry(r, r, h, segments), mat);
-    mesh.castShadow = true;
-    return mesh;
-  }
-
-  private disposeScene(scene: THREE.Scene): void {
-    scene.traverse((object) => {
-      const mesh = object as Partial<THREE.Mesh>;
-      mesh.geometry?.dispose();
-      const material = mesh.material;
-      if (Array.isArray(material)) {
-        material.forEach((m) => m.dispose());
-      } else {
-        material?.dispose();
-      }
-    });
   }
 }

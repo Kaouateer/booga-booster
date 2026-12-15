@@ -24,15 +24,15 @@
 
 ## 5. Angular: load and bind (via `angular-architect`)
 
-- [ ] 5.1 Extract a `RideRig` interface (`millPivot`, `hubPivots`, `gondolas`) and move today's `addRig` into `buildPrimitiveRig()`, with no behaviour change.
-- [ ] 5.2 Add a pure `bindRig(root)` that resolves the named nodes by name and returns `null` when any is missing.
-- [ ] 5.3 In `initScene`, start with the primitive rig, then `GLTFLoader.loadAsync('3dmodels/octopus-ride.glb')`. On success, swap the rig (carrying over the angles and each pod's `prevFree`) and dispose the primitives. On failure, `console.warn` and keep the primitives. If the component was destroyed, dispose the loaded scene.
-- [ ] 5.4 Extend `disposeScene` to dispose textures. Update the ground to a sandy seabed and the fog to blue-green (decision 7).
+- [x] 5.1 Extract a `RideRig` interface (`millPivot`, `hubPivots`, `gondolas`) and move today's `addRig` into `buildPrimitiveRig()`, with no behaviour change.
+- [x] 5.2 Add a pure `bindRig(root)` that resolves the named nodes by name and returns `null` when any is missing.
+- [x] 5.3 In `initScene`, start with the primitive rig, then `GLTFLoader.loadAsync('3dmodels/octopus-ride.glb')`. On success, swap the rig (carrying over the angles and each pod's `prevFree`) and dispose the primitives. On failure, `console.warn` and keep the primitives. If the component was destroyed, dispose the loaded scene.
+- [x] 5.4 Extend `disposeScene` to dispose textures. Update the ground to a sandy seabed and the fog to blue-green (decision 7).
 - [ ] 5.5 Coordinate with `mill-lift-per-revolution`: apply any lift height to `rig.millPivot` relative to its rest height.
 
 ## 6. Tests and review
 
-- [ ] 6.1 Vitest: `bindRig` binds a synthetic hierarchy with all names and returns `null` when one is missing. Test the fallback path when the loader rejects and the dispose-after-destroy path (mock the loader).
+- [x] 6.1 Vitest: `bindRig` binds a synthetic hierarchy with all names and returns `null` when one is missing. Test the fallback path when the loader rejects and the dispose-after-destroy path (mock the loader).
 - [ ] 6.2 Vitest: parse the committed GLB's JSON chunk and assert the node names, the nesting and the file size budget.
-- [ ] 6.3 Keep the existing `ride-visualization.spec.ts` and axe specs green (the canvas stays `aria-hidden`).
+- [x] 6.3 Keep the existing `ride-visualization.spec.ts` and axe specs green (the canvas stays `aria-hidden`).
 - [ ] 6.4 Run `angular-critic` on the change and resolve its blocking and major findings. Include the review screenshots in the PR description.
