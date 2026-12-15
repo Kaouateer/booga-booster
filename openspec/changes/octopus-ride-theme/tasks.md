@@ -19,7 +19,7 @@
 ## 4. Export
 
 - [ ] 4.1 Export `src/FourDotnet.BoogaBooster.App/public/3dmodels/octopus-ride.glb` (+Y up, apply modifiers, embedded JPEG/WebP textures at most 2048², no Draco). Confirm it is at most 8 MB and at most 250k triangles.
-- [ ] 4.2 Remove the unused `public/3dmodels/boogabooster.fbx`.
+- [x] 4.2 Remove the unused `public/3dmodels/boogabooster.fbx`.
 - [ ] 4.3 Commit the `.blend` and the GLB together (`feat(design): …`). Do not commit `.blend1` backups.
 
 ## 5. Angular: load and bind (via `angular-architect`)
